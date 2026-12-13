@@ -10,13 +10,35 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # If the project was uploaded as one zip file, unpack it first.
       - name: Unpack source zip (if present)
         run: |
-          if [ ! -f build.gradle ] && [ -f NightStalker-source.zip ]; then
+          if [ -f NightStalker-source.zip ]; then
             unzip -q -o NightStalker-source.zip
           fi
           ls -la
+
+      - name: Fix build.gradle repositories (jcenter is dead)
+        run: |
+          python3 - <<'PY'
+          import re
+          s = open('build.gradle', encoding='utf-8').read()
+          start = s.index('buildscript {')
+          end = s.index('apply plugin')
+          new = """buildscript {
+              repositories {
+                  mavenCentral()
+                  maven { url = "https://maven.minecraftforge.net" }
+                  maven { url = "https://plugins.gradle.org/m2/" }
+              }
+              dependencies {
+                  classpath 'net.minecraftforge.gradle:ForgeGradle:2.3-SNAPSHOT'
+              }
+          }
+          """
+          s = s[:start] + new + s[end:]
+          open('build.gradle', 'w', encoding='utf-8').write(s)
+          PY
+          head -20 build.gradle
 
       - uses: actions/setup-java@v4
         with:
@@ -31,11 +53,31 @@ jobs:
 
       - name: Build the mod
         run: |
-          gradle setupCIWorkspace --no-daemon --stacktrace
-          gradle build --no-daemon --stacktrace
+          set -o pipefail
+          (gradle setupCIWorkspace --no-daemon --stacktrace && gradle build --no-daemon --stacktrace) 2>&1 | tee build.log
+
+      - name: Show the real error (only if the build failed)
+        if: failure()
+        run: |
+          {
+            echo '## Build error'
+            echo '```'
+            grep -B2 -A14 -m3 -E 'What went wrong|Could not resolve|Could not find|error:' build.log | head -60
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          MSG=$(grep -A8 -m1 'What went wrong' build.log | head -12 | sed ':a;N;$!ba;s/\n/%0A/g')
+          echo "::error title=Gradle error::${MSG}"
 
       - name: Upload the finished mod (.jar)
         uses: actions/upload-artifact@v4
         with:
           name: NightStalker-mod-jar
           path: build/libs/*.jar
+
+      - name: Upload full log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
