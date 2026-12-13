@@ -1,0 +1,41 @@
+name: Build Night Stalker mod
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      # If the project was uploaded as one zip file, unpack it first.
+      - name: Unpack source zip (if present)
+        run: |
+          if [ ! -f build.gradle ] && [ -f NightStalker-source.zip ]; then
+            unzip -q -o NightStalker-source.zip
+          fi
+          ls -la
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 8
+
+      - name: Install Gradle 4.10.3 (needed by ForgeGradle 2.3)
+        run: |
+          wget -q https://services.gradle.org/distributions/gradle-4.10.3-bin.zip
+          unzip -q gradle-4.10.3-bin.zip -d "$HOME"
+          echo "$HOME/gradle-4.10.3/bin" >> "$GITHUB_PATH"
+
+      - name: Build the mod
+        run: |
+          gradle setupCIWorkspace --no-daemon --stacktrace
+          gradle build --no-daemon --stacktrace
+
+      - name: Upload the finished mod (.jar)
+        uses: actions/upload-artifact@v4
+        with:
+          name: NightStalker-mod-jar
+          path: build/libs/*.jar
