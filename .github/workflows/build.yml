@@ -17,44 +17,56 @@ jobs:
           fi
           ls -la
 
-      - name: Fix build.gradle repositories (jcenter is dead)
-        run: |
-          python3 - <<'PY'
-          import re
-          s = open('build.gradle', encoding='utf-8').read()
-          start = s.index('buildscript {')
-          end = s.index('apply plugin')
-          new = """buildscript {
-              repositories {
-                  mavenCentral()
-                  maven { url = "https://maven.minecraftforge.net" }
-                  maven { url = "https://plugins.gradle.org/m2/" }
-              }
-              dependencies {
-                  classpath 'net.minecraftforge.gradle:ForgeGradle:2.3-SNAPSHOT'
-              }
-          }
-          """
-          s = s[:start] + new + s[end:]
-          open('build.gradle', 'w', encoding='utf-8').write(s)
-          PY
-          head -20 build.gradle
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 8
+          java-version: 21
 
-      - name: Install Gradle 4.10.3 (needed by ForgeGradle 2.3)
+      - name: Get the modern 1.12.2 build template and put the mod inside it
         run: |
-          wget -q https://services.gradle.org/distributions/gradle-4.10.3-bin.zip
-          unzip -q gradle-4.10.3-bin.zip -d "$HOME"
-          echo "$HOME/gradle-4.10.3/bin" >> "$GITHUB_PATH"
+          git clone --depth 1 https://github.com/CleanroomMC/ForgeDevEnv.git _template
+          rm -rf _template/.git _template/src
+          cp -r src _template/src
+          cat > _template/src/main/resources/mcmod.info <<'JSON'
+          [
+            {
+              "modid": "nightstalker",
+              "name": "Night Stalker: The Hollow One",
+              "description": "A horror mod. At night a nearly unkillable entity hunts you anywhere.",
+              "version": "1.0.0",
+              "mcversion": "1.12.2",
+              "authorList": ["Claude"]
+            }
+          ]
+          JSON
+          python3 - <<'PY'
+          import re
+          p = '_template/gradle.properties'
+          vals = {
+              'mod_version': '1.0.0',
+              'root_package': 'com.nightstalker',
+              'mod_id': 'nightstalker',
+              'mod_name': 'Night Stalker',
+              'maven_group': 'com.nightstalker',
+              'archives_base_name': 'NightStalker-1.12.2',
+          }
+          out = []
+          for line in open(p, encoding='utf-8').read().splitlines():
+              m = re.match(r'^\s*([A-Za-z0-9_.]+)\s*=', line)
+              if m and m.group(1) in vals:
+                  line = m.group(1) + ' = ' + vals[m.group(1)]
+              out.append(line)
+          open(p, 'w', encoding='utf-8').write('\n'.join(out) + '\n')
+          PY
+          echo "---- gradle.properties ----"
+          grep -v '^#' _template/gradle.properties | grep -v '^$' | head -40
 
       - name: Build the mod
         run: |
           set -o pipefail
-          (gradle setupCIWorkspace --no-daemon --stacktrace && gradle build --no-daemon --stacktrace) 2>&1 | tee build.log
+          cd _template
+          chmod +x gradlew
+          ./gradlew build --no-daemon --stacktrace 2>&1 | tee ../build.log
 
       - name: Show the real error (only if the build failed)
         if: failure()
@@ -72,7 +84,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: NightStalker-mod-jar
-          path: build/libs/*.jar
+          path: _template/build/libs/*.jar
 
       - name: Upload full log
         if: always()
