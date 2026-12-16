@@ -10,11 +10,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Unpack source zip (if present)
+      - name: Unpack source zip(s) (if present) - the newest name wins
         run: |
-          if [ -f NightStalker-source.zip ]; then
-            unzip -q -o NightStalker-source.zip
-          fi
+          ls -1 NightStalker-source*.zip 2>/dev/null | LC_ALL=C sort | while IFS= read -r z; do
+            echo "unpacking: $z"
+            unzip -q -o "$z"
+          done
           ls -la
 
       - uses: actions/setup-java@v4
@@ -72,9 +73,13 @@ jobs:
         if: failure()
         run: |
           {
-            echo '## Build error'
+            echo '## Compile errors (all)'
             echo '```'
-            grep -B2 -A14 -m3 -E 'What went wrong|Could not resolve|Could not find|error:' build.log | head -60
+            grep -A3 -E '\.java:[0-9]+: error' build.log | grep -vE '^[[:space:]]*\^|^--$' | sed 's#.*/src/main/java/##' | head -200
+            echo '```'
+            echo '## Gradle message'
+            echo '```'
+            grep -B2 -A12 -m1 'What went wrong' build.log | head -30
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           MSG=$(grep -A8 -m1 'What went wrong' build.log | head -12 | sed ':a;N;$!ba;s/\n/%0A/g')
